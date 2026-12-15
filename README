@@ -61,8 +61,8 @@ TRANSFORMS (URL params)
 
   With optimize, an image is converted to AVIF when the Accept header has
   image/avif, and to WebP when it has image/webp. Other clients get the original
-  format, except HEIC and AVIF originals, which are converted to JPEG. Image
-  responses have Vary: Accept.
+  format, except HEIC and AVIF originals and PNGs without alpha, which are
+  converted to JPEG. Image responses have Vary: Accept.
 
   Applies to JPEG, PNG, WEBP, HEIF and AVIF. Animated images and every other type
   are served unchanged. Range requests are served for all types.

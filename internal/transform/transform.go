@@ -151,15 +151,19 @@ func Apply(data []byte, p Params, format bimg.ImageType, lossless bool) ([]byte,
 		return data, getContentType(data, imageType), nil
 	}
 
-	if format == bimg.UNKNOWN && p.Empty() {
-		return data, getContentType(data, imageType), nil
-	}
-
 	img := bimg.NewImage(data)
 
 	meta, err := img.Metadata()
 	if err != nil {
 		return nil, "", err
+	}
+
+	if format == bimg.UNKNOWN && imageType == bimg.PNG && !meta.Alpha {
+		format = bimg.JPEG
+	}
+
+	if format == bimg.UNKNOWN && p.Empty() {
+		return data, getContentType(data, imageType), nil
 	}
 
 	opts := bimg.Options{
@@ -176,7 +180,7 @@ func Apply(data []byte, p Params, format bimg.ImageType, lossless bool) ([]byte,
 		opts.Lossless = lossless
 	case bimg.AVIF:
 		opts.Quality = 60
-		opts.Speed = 6
+		opts.Speed = 7
 	}
 
 	if p.focused() {

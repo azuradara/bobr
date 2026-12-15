@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"image"
 	"image/jpeg"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -47,7 +48,13 @@ func TestHandler_FormatByAccept(t *testing.T) {
 	heic, err := bimg.NewImage(buf.Bytes()).Convert(bimg.HEIF)
 	assert.NoError(t, err)
 
+	var opaque, clear bytes.Buffer
+	assert.NoError(t, png.Encode(&opaque, image.NewGray(image.Rect(0, 0, 40, 30))))
+	assert.NoError(t, png.Encode(&clear, image.NewNRGBA(image.Rect(0, 0, 40, 30))))
+
 	jpg := acceptHandler(t, buf.Bytes(), "image/jpeg")
+	op := acceptHandler(t, opaque.Bytes(), "image/png")
+	cl := acceptHandler(t, clear.Bytes(), "image/png")
 	hc := acceptHandler(t, heic, "image/heic")
 
 	for _, tc := range []struct {
@@ -63,6 +70,10 @@ func TestHandler_FormatByAccept(t *testing.T) {
 		{hc, "*/*", "/a.heic", "image/jpeg"},
 		{hc, "image/webp,*/*", "/a.heic", "image/webp"},
 		{hc, "image/avif,*/*", "/a.heic?width=20", "image/avif"},
+		{op, "*/*", "/a.png", "image/jpeg"},
+		{op, "*/*", "/a.png?width=20", "image/jpeg"},
+		{cl, "*/*", "/a.png", "image/png"},
+		{cl, "image/webp,*/*", "/a.png", "image/webp"},
 	} {
 		req := httptest.NewRequest(http.MethodGet, "http://example.com"+tc.url, nil)
 		req.Header.Set("Accept", tc.accept)
