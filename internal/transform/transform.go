@@ -162,7 +162,7 @@ func (p Params) CacheKey() string {
 		fmt.Fprintf(&sb, "r%d,%d,%d,%d", r.Left, r.Top, r.Width, r.Height)
 	}
 
-	if p.padded() {
+	if p.Pad != nil {
 		fmt.Fprintf(&sb, "p%02x%02x%02x", p.Pad.R, p.Pad.G, p.Pad.B)
 	}
 
@@ -398,17 +398,12 @@ func regionCrop(o *bimg.Options, w, h int, p Params) {
 
 	scale := 1.0
 	if p.Width > 0 {
-		scale = float64(p.Width) / float64(r.Width)
+		scale = math.Min(scale, float64(p.Width)/float64(r.Width))
 	}
 
 	if p.Height > 0 {
 		scale = math.Min(scale, float64(p.Height)/float64(r.Height))
-		if p.Width == 0 {
-			scale = float64(p.Height) / float64(r.Height)
-		}
 	}
-
-	scale = math.Min(scale, 1)
 	px := func(v int) int { return int(math.Round(float64(v) * scale)) }
 
 	o.Width, o.Height = px(w), px(h)
