@@ -1,6 +1,7 @@
 package transform
 
 import (
+	"fmt"
 	"math"
 	"net/url"
 	"strconv"
@@ -18,29 +19,35 @@ const (
 	CropBottom
 	CropLeft
 	CropRight
+	CropRegion
 )
+
+const maxSize = 5760
 
 type Point struct {
 	X, Y float64
 }
 
+type Rect struct {
+	Left, Top, Width, Height int
+}
+
 type Params struct {
-	Width  int
-	Height int
-	Crop   Crop
-	Focal  *Point
+	Width   int
+	Height  int
+	Crop    Crop
+	Focal   *Point
+	Region  *Rect
+	Pad     *bimg.Color
+	Format  string
+	Quality int
 }
 
 func ParseParams(query url.Values) Params {
 	var p Params
 
-	if w := query.Get("width"); w != "" {
-		p.Width, _ = strconv.Atoi(w)
-	}
-
-	if h := query.Get("height"); h != "" {
-		p.Height, _ = strconv.Atoi(h)
-	}
+	p.Width = min(number(query, "width"), maxSize)
+	p.Height = min(number(query, "height"), maxSize)
 
 	switch strings.ToLower(query.Get("crop")) {
 	case "center":
@@ -53,13 +60,52 @@ func ParseParams(query url.Values) Params {
 		p.Crop = CropLeft
 	case "right":
 		p.Crop = CropRight
+	case "region":
+		r := Rect{
+			number(query, "crop_left"), number(query, "crop_top"),
+			number(query, "crop_width"), number(query, "crop_height"),
+		}
+		if r.Width > 0 && r.Height > 0 {
+			p.Crop, p.Region = CropRegion, &r
+		}
 	default:
 		p.Crop = CropNone
 	}
 
 	p.Focal = parseFocal(query.Get("focal"))
+	p.Pad = parseColor(query.Get("pad_color"))
+
+	if f := strings.ToLower(query.Get("format")); f == "jpg" || f == "pjpg" {
+		p.Format = f
+	}
+
+	if q := number(query, "quality"); q >= 10 && q <= 90 {
+		p.Quality = q
+	}
 
 	return p
+}
+
+func number(query url.Values, key string) int {
+	n, err := strconv.Atoi(query.Get(key))
+	if err != nil || n < 0 {
+		return 0
+	}
+
+	return n
+}
+
+func parseColor(v string) *bimg.Color {
+	if len(v) == 3 {
+		v = string([]byte{v[0], v[0], v[1], v[1], v[2], v[2]})
+	}
+
+	n, err := strconv.ParseUint(v, 16, 32)
+	if len(v) != 6 || err != nil {
+		return nil
+	}
+
+	return &bimg.Color{R: uint8(n >> 16), G: uint8(n >> 8), B: uint8(n)}
 }
 
 func parseFocal(v string) *Point {
@@ -78,7 +124,7 @@ func parseFocal(v string) *Point {
 }
 
 func (p Params) Empty() bool {
-	return p.Width == 0 && p.Height == 0
+	return p.Width == 0 && p.Height == 0 && p.Region == nil && p.Format == "" && p.Quality == 0
 }
 
 func (p Params) CacheKey() string {
@@ -112,7 +158,28 @@ func (p Params) CacheKey() string {
 		sb.WriteString(strconv.FormatFloat(p.Focal.Y, 'f', -1, 64))
 	}
 
+	if r := p.Region; r != nil {
+		fmt.Fprintf(&sb, "r%d,%d,%d,%d", r.Left, r.Top, r.Width, r.Height)
+	}
+
+	if p.padded() {
+		fmt.Fprintf(&sb, "p%02x%02x%02x", p.Pad.R, p.Pad.G, p.Pad.B)
+	}
+
+	if p.Format != "" {
+		sb.WriteString(p.Format)
+	}
+
+	if p.Quality > 0 {
+		sb.WriteString("q")
+		sb.WriteString(strconv.Itoa(p.Quality))
+	}
+
 	return sb.String()
+}
+
+func (p Params) padded() bool {
+	return p.Pad != nil && p.Crop == CropNone && p.Width > 0 && p.Height > 0
 }
 
 func (p Params) focused() bool {
@@ -154,7 +221,11 @@ func Apply(data []byte, p Params, format bimg.ImageType, lossless bool) ([]byte,
 		return nil, "", err
 	}
 
-	if format == bimg.JPEG && meta.Alpha {
+	forced := p.Format != "" && format != bimg.AVIF && format != bimg.WEBP &&
+		(imageType == bimg.PNG || imageType == bimg.JPEG)
+	if forced {
+		format = bimg.JPEG
+	} else if format == bimg.JPEG && meta.Alpha {
 		format = bimg.PNG
 	}
 
@@ -177,25 +248,44 @@ func Apply(data []byte, p Params, format bimg.ImageType, lossless bool) ([]byte,
 	case bimg.AVIF:
 		opts.Quality = 60
 		opts.Speed = 7
+	case bimg.JPEG:
+		opts.Interlace = p.Format != "jpg"
+		if meta.Alpha {
+			opts.Background = bimg.Color{R: 255, G: 255, B: 255}
+			if p.Pad != nil {
+				opts.Background = *p.Pad
+			}
+		}
 	}
 
-	if p.focused() {
-		w, h := meta.Size.Width, meta.Size.Height
-		if meta.Orientation >= 5 {
-			w, h = h, w
-		}
+	if p.Quality > 0 {
+		opts.Quality = p.Quality
+	}
 
+	w, h := meta.Size.Width, meta.Size.Height
+	if meta.Orientation >= 5 {
+		w, h = h, w
+	}
+
+	switch {
+	case p.Region != nil:
+		regionCrop(&opts, w, h, p)
+	case p.focused():
 		focalCrop(&opts, w, h, p)
-	} else if !p.Empty() {
-		if p.Crop != CropNone {
-			opts.Width = p.Width
-			opts.Height = p.Height
-			opts.Crop = true
-			opts.Gravity = cropToGravity(p.Crop)
-		} else {
-			newW, newH := fitDimensions(meta.Size.Width, meta.Size.Height, p.Width, p.Height)
-			opts.Width = newW
-			opts.Height = newH
+	case p.Crop != CropNone && p.Width > 0 && p.Height > 0:
+		opts.Width = min(p.Width, w)
+		opts.Height = min(p.Height, h)
+		opts.Crop = true
+		opts.Gravity = cropToGravity(p.Crop)
+	case p.Width > 0 || p.Height > 0:
+		opts.Width, opts.Height = fitDimensions(w, h, p.Width, p.Height)
+		if p.padded() {
+			f := math.Max(1, math.Min(float64(p.Width)/float64(w), float64(p.Height)/float64(h)))
+			opts.Width = int(math.Round(float64(p.Width) / f))
+			opts.Height = int(math.Round(float64(p.Height) / f))
+			opts.Embed = true
+			opts.Extend = bimg.ExtendBackground
+			opts.Background = *p.Pad
 		}
 	}
 
@@ -301,6 +391,32 @@ func focalCrop(o *bimg.Options, w, h int, p Params) {
 	)
 }
 
+func regionCrop(o *bimg.Options, w, h int, p Params) {
+	r := *p.Region
+	r.Left, r.Top = min(r.Left, w-1), min(r.Top, h-1)
+	r.Width, r.Height = min(r.Width, w-r.Left), min(r.Height, h-r.Top)
+
+	scale := 1.0
+	if p.Width > 0 {
+		scale = float64(p.Width) / float64(r.Width)
+	}
+
+	if p.Height > 0 {
+		scale = math.Min(scale, float64(p.Height)/float64(r.Height))
+		if p.Width == 0 {
+			scale = float64(p.Height) / float64(r.Height)
+		}
+	}
+
+	scale = math.Min(scale, 1)
+	px := func(v int) int { return int(math.Round(float64(v) * scale)) }
+
+	o.Width, o.Height = px(w), px(h)
+	o.Left, o.Top = px(r.Left), px(r.Top)
+	o.AreaWidth = max(1, min(px(r.Width), o.Width-o.Left))
+	o.AreaHeight = max(1, min(px(r.Height), o.Height-o.Top))
+}
+
 func clamp(v, hi int) int {
 	return max(0, min(v, hi))
 }
@@ -308,6 +424,14 @@ func clamp(v, hi int) int {
 func fitDimensions(origW, origH, targetW, targetH int) (int, int) {
 	if targetW == 0 && targetH == 0 {
 		return origW, origH
+	}
+
+	if targetW > 0 {
+		targetW = min(targetW, origW)
+	}
+
+	if targetH > 0 {
+		targetH = min(targetH, origH)
 	}
 
 	aspectRatio := float64(origW) / float64(origH)

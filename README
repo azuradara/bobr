@@ -55,10 +55,16 @@ ENDPOINTS
   /healthz          Liveness, unrestricted
 
 TRANSFORMS (URL params)
-  ?width=N    Resize to width
-  ?height=N   Resize to height
-  ?crop=X     Crop (center, top, bottom, left, right)
-  ?focal=X,Y  Focal point in percent, centers crop=center on it (needs width and height)
+  ?width=N        Resize to width, up to 5760
+  ?height=N       Resize to height, up to 5760
+  ?crop=X         Crop (center, top, bottom, left, right, region)
+  ?crop_left=N    Region in source pixels, with crop_top, crop_width and crop_height
+  ?focal=X,Y      Focal point in percent, centers crop=center on it (needs width and height)
+  ?pad_color=HEX  Pads to width and height instead of fitting inside them (hex3 or hex6)
+  ?format=X       jpg or pjpg (progressive) for clients without AVIF or WebP
+  ?quality=N      10 to 90
+
+  An image is never made larger than the original.
 
   With optimize, an image is converted to AVIF when the Accept header has
   image/avif, and to WebP when it has image/webp. Other clients get JPEG, or PNG
