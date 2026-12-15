@@ -10,9 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/azuradara/bobr/internal/cache"
+	"github.com/azuradara/bobr"
 	"github.com/azuradara/bobr/internal/config"
-	"github.com/azuradara/bobr/internal/storage"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -21,21 +20,21 @@ type staticDriver struct {
 	contentType string
 }
 
-func (d *staticDriver) Fetch(_ context.Context, _ string) (*storage.Object, error) {
-	return &storage.Object{
+func (d *staticDriver) Fetch(_ context.Context, _ string) (*bobr.Object, error) {
+	return &bobr.Object{
 		Body:        nopSeekCloser{bytes.NewReader(d.body)},
 		Size:        int64(len(d.body)),
 		ContentType: d.contentType,
 	}, nil
 }
 
-func rangeHandler(t *testing.T, body []byte, contentType string) *Handler {
+func rangeHandler(t *testing.T, body []byte, contentType string) *bobr.Handler {
 	t.Helper()
 
 	tmpDir, _ := os.MkdirTemp("", "bobr-range-test")
 	t.Cleanup(func() { _ = os.RemoveAll(tmpDir) })
 
-	c, err := cache.New(config.CacheConfig{
+	c, err := bobr.OpenCache(bobr.CacheConfig{
 		Dir:     tmpDir + "/blob",
 		DbDir:   tmpDir + "/db",
 		MaxSize: "10MB",
@@ -49,8 +48,9 @@ func rangeHandler(t *testing.T, body []byte, contentType string) *Handler {
 		},
 	}
 
-	h := NewHandler(c, hosts, 14400)
-	h.driverCache["vid"] = &staticDriver{body: body, contentType: contentType}
+	hs := NewHosts(hosts)
+	hs.drivers["vid"] = &staticDriver{body: body, contentType: contentType}
+	h := bobr.New(c, hs.Resolve, 4*time.Hour)
 
 	return h
 }
@@ -109,7 +109,7 @@ func TestHandler_CacheControlAndConditional(t *testing.T) {
 	h.ServeHTTP(w, req)
 	assert.Equal(t, "public, max-age=14400", w.Header().Get("Cache-Control"))
 
-	etag := waitForCachedETag(t, h, "example.com/a.txt")
+	etag := waitForCachedETag(t, h, "http://example.com/a.txt")
 
 	req = httptest.NewRequest(http.MethodGet, "http://example.com/a.txt", nil)
 	req.Header.Set("If-None-Match", etag)
@@ -119,22 +119,21 @@ func TestHandler_CacheControlAndConditional(t *testing.T) {
 	assert.Equal(t, http.StatusNotModified, w.Result().StatusCode)
 }
 
-func waitForCachedETag(t *testing.T, h *Handler, key string) string {
+func waitForCachedETag(t *testing.T, h *bobr.Handler, url string) string {
 	t.Helper()
 
 	for range 100 {
-		if entry, err := h.cache.Get(key); err == nil {
-			_ = entry.Body.Close()
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, url, nil))
 
-			if entry.ETag != "" {
-				return entry.ETag
-			}
+		if w.Header().Get("X-Cache") == "HIT" && w.Header().Get("ETag") != "" {
+			return w.Header().Get("ETag")
 		}
 
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	t.Fatalf("object never reached the cache under %s", key)
+	t.Fatalf("%s never reached the cache", url)
 
 	return ""
 }

@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/azuradara/bobr/internal/cache"
+	"github.com/azuradara/bobr"
 	"github.com/azuradara/bobr/internal/config"
 )
 
@@ -15,13 +15,17 @@ type Server struct {
 	httpServer *http.Server
 	middleware []Middleware
 	mux        *http.ServeMux
-	handler    *Handler
+	handler    *bobr.Handler
 	startTime  time.Time
 }
 
-func New(cfg *config.Config, cache *cache.Cache, hosts map[string]config.HostConfig) *Server {
+func New(cfg *config.Config, cache *bobr.Cache, hosts map[string]config.HostConfig) *Server {
 	mux := http.NewServeMux()
-	proxyHandler := NewHandler(cache, hosts, cfg.MaxAgeSeconds())
+	proxyHandler := bobr.New(
+		cache,
+		NewHosts(hosts).Resolve,
+		time.Duration(cfg.MaxAgeSeconds())*time.Second,
+	)
 
 	srv := &Server{
 		middleware: []Middleware{},
@@ -33,7 +37,7 @@ func New(cfg *config.Config, cache *cache.Cache, hosts map[string]config.HostCon
 	mux.HandleFunc("/favicon.ico", NewFaviconHandler())
 	mux.HandleFunc("/robots.txt", NewRobotsHandler())
 
-	statsHandler := guard(NewAllowlist(cfg.Metrics.Allow), NewStatsHandler(srv, cache))
+	statsHandler := guard(NewAllowlist(cfg.Metrics.Allow), NewStatsHandler(srv))
 	mux.HandleFunc("/metrics", statsHandler)
 	mux.HandleFunc("/_stats", statsHandler)
 	mux.HandleFunc("/healthz", NewHealthHandler())

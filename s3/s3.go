@@ -1,43 +1,31 @@
-package storage
+package s3
 
 import (
 	"context"
 	"errors"
-	"fmt"
-	"io"
 	"net/http"
 	"strings"
-	"time"
 
-	"github.com/azuradara/bobr/internal/config"
+	"github.com/azuradara/bobr"
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
 )
 
-var ErrNotFound = errors.New("not found")
-
-type Object struct {
-	Body         io.ReadSeekCloser
-	Size         int64
-	ContentType  string
-	ETag         string
-	LastModified time.Time
+type Config struct {
+	Endpoint  string
+	Region    string
+	AccessKey string
+	SecretKey string
+	Bucket    string
 }
 
-type Driver interface {
-	Fetch(ctx context.Context, path string) (*Object, error)
-}
-
-type S3Driver struct {
+type Source struct {
 	client *minio.Client
 	bucket string
 }
 
-func NewS3Driver(conf map[string]string) (*S3Driver, error) {
-	endpoint := conf["endpoint"]
-	accessKey := conf["access_key"]
-	secretKey := conf["secret_key"]
-	bucket := conf["bucket"]
+func New(conf Config) (*Source, error) {
+	endpoint := conf.Endpoint
 
 	endpointClean := strings.TrimPrefix(endpoint, "http://")
 	endpointClean = strings.TrimPrefix(endpointClean, "https://")
@@ -45,21 +33,18 @@ func NewS3Driver(conf map[string]string) (*S3Driver, error) {
 	useSSL := strings.HasPrefix(endpoint, "https://")
 
 	client, err := minio.New(endpointClean, &minio.Options{
-		Creds:  credentials.NewStaticV4(accessKey, secretKey, ""),
+		Creds:  credentials.NewStaticV4(conf.AccessKey, conf.SecretKey, ""),
 		Secure: useSSL,
-		Region: conf["region"],
+		Region: conf.Region,
 	})
 	if err != nil {
 		return nil, err
 	}
 
-	return &S3Driver{
-		client: client,
-		bucket: bucket,
-	}, nil
+	return &Source{client: client, bucket: conf.Bucket}, nil
 }
 
-func (s *S3Driver) Fetch(ctx context.Context, path string) (*Object, error) {
+func (s *Source) Fetch(ctx context.Context, path string) (*bobr.Object, error) {
 	obj, err := s.client.GetObject(
 		ctx,
 		s.bucket,
@@ -75,13 +60,13 @@ func (s *S3Driver) Fetch(ctx context.Context, path string) (*Object, error) {
 		_ = obj.Close()
 
 		if isNotFound(err) {
-			return nil, ErrNotFound
+			return nil, bobr.ErrNotFound
 		}
 
 		return nil, err
 	}
 
-	return &Object{
+	return &bobr.Object{
 		Body:         obj,
 		Size:         stat.Size,
 		ContentType:  stat.ContentType,
@@ -99,13 +84,4 @@ func isNotFound(err error) bool {
 	return errResp.StatusCode == http.StatusNotFound ||
 		errResp.Code == "NoSuchKey" ||
 		errResp.Code == "NoSuchBucket"
-}
-
-func NewDriver(cfg config.OriginConfig) (Driver, error) {
-	switch cfg.Type {
-	case "", "s3":
-		return NewS3Driver(cfg.Config)
-	default:
-		return nil, fmt.Errorf("unknown origin type %q for origin %s", cfg.Type, cfg.Name)
-	}
 }

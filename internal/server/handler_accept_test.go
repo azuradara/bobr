@@ -9,20 +9,21 @@ import (
 	"net/http/httptest"
 	"os"
 	"testing"
+	"time"
 
-	"github.com/azuradara/bobr/internal/cache"
+	"github.com/azuradara/bobr"
 	"github.com/azuradara/bobr/internal/config"
 	"github.com/h2non/bimg"
 	"github.com/stretchr/testify/assert"
 )
 
-func acceptHandler(t *testing.T, body []byte, contentType string, optimize bool) *Handler {
+func acceptHandler(t *testing.T, body []byte, contentType string, optimize bool) *bobr.Handler {
 	t.Helper()
 
 	tmpDir, _ := os.MkdirTemp("", "bobr-accept-test")
 	t.Cleanup(func() { _ = os.RemoveAll(tmpDir) })
 
-	c, err := cache.New(config.CacheConfig{
+	c, err := bobr.OpenCache(bobr.CacheConfig{
 		Dir:     tmpDir + "/blob",
 		DbDir:   tmpDir + "/db",
 		MaxSize: "10MB",
@@ -30,15 +31,15 @@ func acceptHandler(t *testing.T, body []byte, contentType string, optimize bool)
 	assert.NoError(t, err)
 	t.Cleanup(func() { _ = c.Close() })
 
-	h := NewHandler(c, map[string]config.HostConfig{
+	hs := NewHosts(map[string]config.HostConfig{
 		"example.com": {
-			Transforms: config.TransformsConfig{Optimize: optimize, Resize: true},
+			Transforms: bobr.Transforms{Optimize: optimize, Resize: true},
 			Origins:    []config.OriginConfig{{Name: "img"}},
 		},
-	}, 14400)
-	h.driverCache["img"] = &staticDriver{body: body, contentType: contentType}
+	})
+	hs.drivers["img"] = &staticDriver{body: body, contentType: contentType}
 
-	return h
+	return bobr.New(c, hs.Resolve, 4*time.Hour)
 }
 
 func TestHandler_FormatByAccept(t *testing.T) {
@@ -59,7 +60,7 @@ func TestHandler_FormatByAccept(t *testing.T) {
 	hc := acceptHandler(t, heic, "image/heic", true)
 
 	for _, tc := range []struct {
-		h                 *Handler
+		h                 *bobr.Handler
 		accept, url, want string
 	}{
 		{jpg, "image/avif,image/webp,*/*", "/a.jpg", "image/avif"},

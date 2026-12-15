@@ -48,24 +48,48 @@ CONFIG
                    allowed. Behind a proxy the client is taken from X-Real-IP, so
                    a public request through nginx is matched on its real address.
   max_object_size  Objects above it are served but never cached.
+  bustable         The query string is part of the cache key.
 
 ENDPOINTS
   /metrics /_stats  Prometheus text format, restricted to metrics.allow
   /healthz          Liveness, unrestricted
 
 TRANSFORMS (URL params)
-  ?width=N    Resize to width
-  ?height=N   Resize to height
-  ?crop=X     Crop (center, top, bottom, left, right)
-  ?focal=X,Y  Focal point in percent, centers crop=center on it (needs width and height)
+  ?width=N        Resize to width, up to 5760
+  ?height=N       Resize to height, up to 5760
+  ?crop=X         Crop (center, top, bottom, left, right, region)
+  ?crop_left=N    Region in source pixels, with crop_top, crop_width and crop_height
+  ?focal=X,Y      Focal point in percent, centers crop=center on it (needs width and height)
+  ?pad_color=HEX  Pads to width and height instead of fitting inside them (hex3 or hex6)
+  ?format=X       jpg or pjpg (progressive) for clients without AVIF or WebP
+  ?quality=N      10 to 90
+
+  An image is never made larger than the original.
 
   With optimize, an image is converted to AVIF when the Accept header has
-  image/avif, and to WebP when it has image/webp. Other clients get the original
-  format, except HEIC and AVIF originals and PNGs without alpha, which are
-  converted to JPEG. Image responses have Vary: Accept.
+  image/avif, and to WebP when it has image/webp. Other clients get JPEG, or PNG
+  for an image with alpha. An image that is already in that format and has no
+  resize params is served unchanged. Image responses have Vary: Accept.
 
   Applies to JPEG, PNG, WEBP, HEIF and AVIF. Animated images and every other type
   are served unchanged. Range requests are served for all types.
+
+LIBRARY
+    c, _ := bobr.OpenCache(bobr.CacheConfig{Dir: ".cache", DbDir: ".db", MaxSize: "1GB"})
+    files, _ := s3.New(s3.Config{Endpoint: "http://s3:8333/", Bucket: "files"})
+
+    h := bobr.New(c, func(r *http.Request) (bobr.Route, bool) {
+        return bobr.Route{
+            Sources:    []bobr.Source{files},
+            Path:       "/" + r.Host + r.URL.Path,
+            Transforms: bobr.Transforms{Optimize: true, Resize: true},
+        }, true
+    }, 4*time.Hour)
+
+    http.ListenAndServe(":7040", h)
+
+  A source has Fetch(ctx, key) and returns bobr.ErrNotFound for a missing key.
+  Sources are tried in order. false or no sources is a 404.
 
 MOTIVATION
   Needed a cheap and fast alternative to paying for a CDN.

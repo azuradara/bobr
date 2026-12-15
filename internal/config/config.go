@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/azuradara/bobr"
 	"gopkg.in/yaml.v3"
 )
 
@@ -14,32 +15,18 @@ type LoggerConfig struct {
 	Level string `yaml:"level"`
 }
 
-type CacheConfig struct {
-	Dir           string `yaml:"dir"`
-	DbDir         string `yaml:"db_dir"`
-	MaxSize       string `yaml:"max_size"`
-	MaxObjectSize string `yaml:"max_object_size"`
-}
-
 type OriginConfig struct {
 	Name       string            `yaml:"name"`
 	Type       string            `yaml:"type"`
 	Prefix     string            `yaml:"prefix"`
-	Transforms *TransformsConfig `yaml:"transforms,omitempty"`
+	Transforms *bobr.Transforms  `yaml:"transforms,omitempty"`
 	Config     map[string]string `yaml:"config"`
 }
 
 type HostConfig struct {
-	Bustable   bool             `yaml:"bustable"`
-	Transforms TransformsConfig `yaml:"transforms"`
-	Origins    []OriginConfig   `yaml:"origins"`
-}
-
-type TransformsConfig struct {
-	Optimize      bool           `yaml:"optimize"`
-	Lossless      bool           `yaml:"lossless"`
-	Resize        bool           `yaml:"resize"`
-	ResizePresets map[string]int `yaml:"resize_presets"`
+	Bustable   bool            `yaml:"bustable"`
+	Transforms bobr.Transforms `yaml:"transforms"`
+	Origins    []OriginConfig  `yaml:"origins"`
 }
 
 type TimeoutsConfig struct {
@@ -59,7 +46,7 @@ type Config struct {
 	Timeouts TimeoutsConfig        `yaml:"timeouts"`
 	Metrics  MetricsConfig         `yaml:"metrics"`
 	Logger   LoggerConfig          `yaml:"logger"`
-	Cache    CacheConfig           `yaml:"cache"`
+	Cache    bobr.CacheConfig      `yaml:"cache"`
 	Hosts    map[string]HostConfig `yaml:"hosts"`
 }
 
