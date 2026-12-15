@@ -1,18 +1,20 @@
 package server
 
 import (
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
 
+	"github.com/azuradara/bobr"
 	"github.com/azuradara/bobr/internal/config"
-	"github.com/azuradara/bobr/internal/storage"
+	"github.com/azuradara/bobr/s3"
 )
 
 type Hosts struct {
 	hosts   map[string]*hostRouter
-	drivers map[string]storage.Driver
+	drivers map[string]bobr.Source
 	mu      sync.RWMutex
 }
 
@@ -24,7 +26,7 @@ type hostRouter struct {
 }
 
 func NewHosts(hosts map[string]config.HostConfig) *Hosts {
-	hs := &Hosts{hosts: map[string]*hostRouter{}, drivers: map[string]storage.Driver{}}
+	hs := &Hosts{hosts: map[string]*hostRouter{}, drivers: map[string]bobr.Source{}}
 
 	for name, hostCfg := range hosts {
 		router := &hostRouter{config: hostCfg, routes: map[string][]config.OriginConfig{}}
@@ -46,20 +48,20 @@ func NewHosts(hosts map[string]config.HostConfig) *Hosts {
 	return hs
 }
 
-func (hs *Hosts) Resolve(r *http.Request) (Route, bool) {
+func (hs *Hosts) Resolve(r *http.Request) (bobr.Route, bool) {
 	router, ok := hs.hosts[r.Host]
 	if !ok {
 		if router, ok = hs.hosts["_default"]; !ok {
-			return Route{}, false
+			return bobr.Route{}, false
 		}
 	}
 
 	origins := hs.selectOrigins(router, r.URL.Path)
 	if len(origins) == 0 {
-		return Route{}, false
+		return bobr.Route{}, false
 	}
 
-	route := Route{
+	route := bobr.Route{
 		Path:       r.URL.Path,
 		Transforms: router.config.Transforms,
 		Bustable:   router.config.Bustable,
@@ -99,7 +101,7 @@ func (hs *Hosts) selectOrigins(router *hostRouter, path string) []config.OriginC
 	return router.routes["/"+parts[1]]
 }
 
-func (hs *Hosts) driver(cfg config.OriginConfig) (storage.Driver, error) {
+func (hs *Hosts) driver(cfg config.OriginConfig) (bobr.Source, error) {
 	hs.mu.RLock()
 	d, ok := hs.drivers[cfg.Name]
 	hs.mu.RUnlock()
@@ -115,7 +117,7 @@ func (hs *Hosts) driver(cfg config.OriginConfig) (storage.Driver, error) {
 		return d, nil
 	}
 
-	d, err := storage.NewDriver(cfg)
+	d, err := newSource(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -123,4 +125,19 @@ func (hs *Hosts) driver(cfg config.OriginConfig) (storage.Driver, error) {
 	hs.drivers[cfg.Name] = d
 
 	return d, nil
+}
+
+func newSource(cfg config.OriginConfig) (bobr.Source, error) {
+	switch cfg.Type {
+	case "", "s3":
+		return s3.New(s3.Config{
+			Endpoint:  cfg.Config["endpoint"],
+			Region:    cfg.Config["region"],
+			AccessKey: cfg.Config["access_key"],
+			SecretKey: cfg.Config["secret_key"],
+			Bucket:    cfg.Config["bucket"],
+		})
+	default:
+		return nil, fmt.Errorf("unknown origin type %q for origin %s", cfg.Type, cfg.Name)
+	}
 }

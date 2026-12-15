@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"os"
 	"testing"
-
-	"github.com/azuradara/bobr/internal/config"
 )
 
 func BenchmarkCache(b *testing.B) {
@@ -16,7 +14,7 @@ func BenchmarkCache(b *testing.B) {
 	}
 	defer func() { _ = os.RemoveAll(tempDir) }()
 
-	cfg := config.CacheConfig{
+	cfg := Config{
 		Dir:     tempDir + "/blob",
 		DbDir:   tempDir + "/db",
 		MaxSize: "1GB",

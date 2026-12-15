@@ -8,10 +8,10 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
-	"github.com/azuradara/bobr/internal/cache"
+	"github.com/azuradara/bobr"
 	"github.com/azuradara/bobr/internal/config"
-	"github.com/azuradara/bobr/internal/storage"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -19,17 +19,17 @@ type MockDriver struct {
 	files map[string][]byte
 }
 
-func (m *MockDriver) Fetch(_ context.Context, path string) (*storage.Object, error) {
+func (m *MockDriver) Fetch(_ context.Context, path string) (*bobr.Object, error) {
 	content, ok := m.files[path]
 	if !ok {
 		content, ok = m.files["/"+strings.TrimLeft(path, "/")]
 	}
 
 	if !ok {
-		return nil, storage.ErrNotFound
+		return nil, bobr.ErrNotFound
 	}
 
-	return &storage.Object{
+	return &bobr.Object{
 		Body:        nopSeekCloser{bytes.NewReader(content)},
 		Size:        int64(len(content)),
 		ContentType: "image/png",
@@ -45,15 +45,15 @@ func (nopSeekCloser) Close() error { return nil }
 func TestLegacyPresets(t *testing.T) {
 	tmpDir, _ := os.MkdirTemp("", "bobr-legacy-test")
 	defer func() { _ = os.RemoveAll(tmpDir) }()
-	c, err := cache.New(
-		config.CacheConfig{Dir: tmpDir + "/blob", DbDir: tmpDir + "/db", MaxSize: "10MB"},
+	c, err := bobr.OpenCache(
+		bobr.CacheConfig{Dir: tmpDir + "/blob", DbDir: tmpDir + "/db", MaxSize: "10MB"},
 	)
 	assert.NoError(t, err)
 	defer func() { _ = c.Close() }()
 
 	hosts := map[string]config.HostConfig{
 		"legacy.test": {
-			Transforms: config.TransformsConfig{
+			Transforms: bobr.Transforms{
 				ResizePresets: map[string]int{
 					"md": 100,
 				},
@@ -63,7 +63,7 @@ func TestLegacyPresets(t *testing.T) {
 			},
 		},
 		"standard.test": {
-			Transforms: config.TransformsConfig{
+			Transforms: bobr.Transforms{
 				Resize: true,
 			},
 			Origins: []config.OriginConfig{
@@ -73,7 +73,7 @@ func TestLegacyPresets(t *testing.T) {
 	}
 
 	hs := NewHosts(hosts)
-	h := NewHandler(c, hs.Resolve, 14400)
+	h := bobr.New(c, hs.Resolve, 4*time.Hour)
 
 	driver := &MockDriver{
 		files: map[string][]byte{

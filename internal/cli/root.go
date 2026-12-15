@@ -10,7 +10,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/azuradara/bobr/internal/cache"
+	"github.com/azuradara/bobr"
 	"github.com/azuradara/bobr/internal/config"
 	"github.com/azuradara/bobr/internal/logger"
 	"github.com/azuradara/bobr/internal/server"
@@ -51,7 +51,7 @@ func runServer() error {
 		return err
 	}
 
-	c, err := cache.New(cfg.Cache)
+	c, err := bobr.OpenCache(cfg.Cache)
 	if err != nil {
 		return err
 	}

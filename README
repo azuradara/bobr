@@ -70,11 +70,11 @@ TRANSFORMS (URL params)
 
 LIBRARY
     c, _ := bobr.OpenCache(bobr.CacheConfig{Dir: ".cache", DbDir: ".db", MaxSize: "1GB"})
-    s3, _ := bobr.S3(map[string]string{"endpoint": "http://s3:8333/", "bucket": "files"})
+    files, _ := s3.New(s3.Config{Endpoint: "http://s3:8333/", Bucket: "files"})
 
     h := bobr.New(c, func(r *http.Request) (bobr.Route, bool) {
         return bobr.Route{
-            Sources:    []bobr.Source{s3},
+            Sources:    []bobr.Source{files},
             Path:       "/" + r.Host + r.URL.Path,
             Transforms: bobr.Transforms{Optimize: true, Resize: true},
         }, true

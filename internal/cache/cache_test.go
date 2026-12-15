@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/azuradara/bobr/internal/config"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -16,7 +15,7 @@ func TestCache_Stats(t *testing.T) {
 
 	defer func() { _ = os.RemoveAll(tmpDir) }()
 
-	cfg := config.CacheConfig{
+	cfg := Config{
 		Dir:     tmpDir + "/blob",
 		DbDir:   tmpDir + "/db",
 		MaxSize: "10MB",
@@ -46,7 +45,7 @@ func TestCache_Sharding(t *testing.T) {
 
 	defer func() { _ = os.RemoveAll(tmpDir) }()
 
-	cfg := config.CacheConfig{
+	cfg := Config{
 		Dir:     tmpDir + "/blob",
 		DbDir:   tmpDir + "/db",
 		MaxSize: "10MB",
@@ -82,7 +81,7 @@ func TestCache_Basic(t *testing.T) {
 
 	defer func() { _ = os.RemoveAll(tmpDir) }()
 
-	cfg := config.CacheConfig{
+	cfg := Config{
 		Dir:     tmpDir + "/blob",
 		DbDir:   tmpDir + "/db",
 		MaxSize: "1MB",
@@ -113,7 +112,7 @@ func TestCache_LRU(t *testing.T) {
 
 	defer func() { _ = os.RemoveAll(tmpDir) }()
 
-	cfg := config.CacheConfig{
+	cfg := Config{
 		Dir:     tmpDir + "/blob",
 		DbDir:   tmpDir + "/db",
 		MaxSize: "100B",
@@ -181,7 +180,7 @@ func TestCache_TinyLFU_Admission(t *testing.T) {
 
 	defer func() { _ = os.RemoveAll(tmpDir) }()
 
-	cfg := config.CacheConfig{
+	cfg := Config{
 		Dir:     tmpDir + "/blob",
 		DbDir:   tmpDir + "/db",
 		MaxSize: "50B",
@@ -215,7 +214,7 @@ func TestCache_Persistence(t *testing.T) {
 
 	defer func() { _ = os.RemoveAll(tmpDir) }()
 
-	cfg := config.CacheConfig{
+	cfg := Config{
 		Dir:     tmpDir + "/blob",
 		DbDir:   tmpDir + "/db",
 		MaxSize: "10MB",
@@ -247,7 +246,7 @@ func TestCache_MaxSizeEnforcement(t *testing.T) {
 	tmpDir, _ := os.MkdirTemp("", "bobr-cache-maxsize")
 	defer func() { _ = os.RemoveAll(tmpDir) }()
 
-	cfg := config.CacheConfig{
+	cfg := Config{
 		Dir:     tmpDir + "/blob",
 		DbDir:   tmpDir + "/db",
 		MaxSize: "100B",

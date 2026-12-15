@@ -6,7 +6,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/azuradara/bobr/internal/cache"
+	"github.com/azuradara/bobr"
 	"github.com/azuradara/bobr/internal/config"
 	"github.com/stretchr/testify/assert"
 )
@@ -16,12 +16,12 @@ func TestServer_Routes(t *testing.T) {
 
 	defer func() { _ = os.RemoveAll(tmpDir) }()
 
-	cacheCfg := config.CacheConfig{
+	cacheCfg := bobr.CacheConfig{
 		Dir:     tmpDir + "/blob",
 		DbDir:   tmpDir + "/db",
 		MaxSize: "10MB",
 	}
-	c, err := cache.New(cacheCfg)
+	c, err := bobr.OpenCache(cacheCfg)
 	assert.NoError(t, err)
 
 	defer func() { _ = c.Close() }()
@@ -80,12 +80,12 @@ func TestServer_Middleware(t *testing.T) {
 
 	defer func() { _ = os.RemoveAll(tmpDir) }()
 
-	cacheCfg := config.CacheConfig{
+	cacheCfg := bobr.CacheConfig{
 		Dir:     tmpDir + "/blob",
 		DbDir:   tmpDir + "/db",
 		MaxSize: "10MB",
 	}
-	c, err := cache.New(cacheCfg)
+	c, err := bobr.OpenCache(cacheCfg)
 	assert.NoError(t, err)
 
 	defer func() { _ = c.Close() }()

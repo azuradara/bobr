@@ -5,8 +5,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"testing"
+	"time"
 
-	"github.com/azuradara/bobr/internal/cache"
+	"github.com/azuradara/bobr"
 	"github.com/azuradara/bobr/internal/config"
 	"github.com/stretchr/testify/assert"
 )
@@ -16,19 +17,19 @@ func TestHandler_CORS(t *testing.T) {
 
 	defer func() { _ = os.RemoveAll(tmpDir) }()
 
-	cacheCfg := config.CacheConfig{
+	cacheCfg := bobr.CacheConfig{
 		Dir:     tmpDir + "/blob",
 		DbDir:   tmpDir + "/db",
 		MaxSize: "10MB",
 	}
 
-	c, err := cache.New(cacheCfg)
+	c, err := bobr.OpenCache(cacheCfg)
 	assert.NoError(t, err)
 
 	defer func() { _ = c.Close() }()
 
 	hosts := map[string]config.HostConfig{}
-	h := NewHandler(c, NewHosts(hosts).Resolve, 14400)
+	h := bobr.New(c, NewHosts(hosts).Resolve, 4*time.Hour)
 
 	req := httptest.NewRequest(http.MethodOptions, "http://example.com/test", nil)
 	w := httptest.NewRecorder()

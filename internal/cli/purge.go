@@ -3,7 +3,7 @@ package cli
 import (
 	"fmt"
 
-	"github.com/azuradara/bobr/internal/cache"
+	"github.com/azuradara/bobr"
 	"github.com/azuradara/bobr/internal/config"
 	"github.com/spf13/cobra"
 )
@@ -23,7 +23,7 @@ func runPurge(target string) error {
 		return fmt.Errorf("failed to load config: %w", err)
 	}
 
-	c, err := cache.New(cfg.Cache)
+	c, err := bobr.OpenCache(cfg.Cache)
 	if err != nil {
 		return fmt.Errorf("failed to open cache: %w", err)
 	}

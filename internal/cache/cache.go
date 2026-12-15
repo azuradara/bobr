@@ -16,7 +16,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/azuradara/bobr/internal/config"
 	"github.com/dustin/go-humanize"
 	"github.com/syndtr/goleveldb/leveldb"
 	"github.com/syndtr/goleveldb/leveldb/util"
@@ -31,6 +30,13 @@ type Metadata struct {
 	ContentType string    `json:"content_type"`
 	ETag        string    `json:"etag"`
 	StoredAt    time.Time `json:"stored_at"`
+}
+
+type Config struct {
+	Dir           string
+	DbDir         string
+	MaxSize       string
+	MaxObjectSize string
 }
 
 type Cache struct {
@@ -53,7 +59,7 @@ type Cache struct {
 	FlushedBytes int64
 }
 
-func New(cfg config.CacheConfig) (*Cache, error) {
+func New(cfg Config) (*Cache, error) {
 	if err := os.MkdirAll(cfg.Dir, 0o755); err != nil {
 		return nil, fmt.Errorf("failed to create blob dir: %w", err)
 	}

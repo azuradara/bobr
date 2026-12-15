@@ -1,35 +1,67 @@
 package bobr
 
 import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
 	"time"
 
 	"github.com/azuradara/bobr/internal/cache"
-	"github.com/azuradara/bobr/internal/config"
-	"github.com/azuradara/bobr/internal/server"
-	"github.com/azuradara/bobr/internal/storage"
 )
 
-type (
-	Object      = storage.Object
-	Source      = storage.Driver
-	Route       = server.Route
-	Resolver    = server.Resolver
-	Handler     = server.Handler
-	Cache       = cache.Cache
-	CacheConfig = config.CacheConfig
-	Transforms  = config.TransformsConfig
-)
+var ErrNotFound = errors.New("not found")
 
-var ErrNotFound = storage.ErrNotFound
-
-func New(c *Cache, resolve Resolver, maxAge time.Duration) *Handler {
-	return server.NewHandler(c, resolve, int(maxAge.Seconds()))
+type Object struct {
+	Body         io.ReadSeekCloser
+	Size         int64
+	ContentType  string
+	ETag         string
+	LastModified time.Time
 }
+
+type Source interface {
+	Fetch(ctx context.Context, key string) (*Object, error)
+}
+
+type Transforms struct {
+	Optimize      bool           `yaml:"optimize"`
+	Lossless      bool           `yaml:"lossless"`
+	Resize        bool           `yaml:"resize"`
+	ResizePresets map[string]int `yaml:"resize_presets"`
+}
+
+type Route struct {
+	Sources    []Source
+	Path       string
+	Transforms Transforms
+	Bustable   bool
+}
+
+type Resolver func(*http.Request) (Route, bool)
+
+type CacheConfig struct {
+	Dir           string `yaml:"dir"`
+	DbDir         string `yaml:"db_dir"`
+	MaxSize       string `yaml:"max_size"`
+	MaxObjectSize string `yaml:"max_object_size"`
+}
+
+type Cache struct{ c *cache.Cache }
 
 func OpenCache(cfg CacheConfig) (*Cache, error) {
-	return cache.New(cfg)
+	c, err := cache.New(cache.Config(cfg))
+	if err != nil {
+		return nil, err
+	}
+
+	return &Cache{c}, nil
 }
 
-func S3(conf map[string]string) (Source, error) {
-	return storage.NewS3Driver(conf)
+func (c *Cache) Purge(prefix string) (int, error) {
+	return c.c.Purge(prefix)
+}
+
+func (c *Cache) Close() error {
+	return c.c.Close()
 }

@@ -1,8 +1,9 @@
-package server
+package bobr
 
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -12,8 +13,6 @@ import (
 	"time"
 
 	"github.com/azuradara/bobr/internal/cache"
-	"github.com/azuradara/bobr/internal/config"
-	"github.com/azuradara/bobr/internal/storage"
 	"github.com/azuradara/bobr/internal/transform"
 	"github.com/h2non/bimg"
 )
@@ -23,30 +22,21 @@ type Handler struct {
 	resolve Resolver
 	maxAge  int
 
-	BytesOut    int64
-	OriginCalls int64
+	bytesOut    int64
+	originCalls int64
 }
-
-type Route struct {
-	Sources    []storage.Driver
-	Path       string
-	Transforms config.TransformsConfig
-	Bustable   bool
-}
-
-type Resolver func(*http.Request) (Route, bool)
 
 type requestContext struct {
 	cacheKey            string
 	transformParams     transform.Params
 	effectivePath       string
-	effectiveTransforms config.TransformsConfig
+	effectiveTransforms Transforms
 	format              bimg.ImageType
-	sources             []storage.Driver
+	sources             []Source
 }
 
-func NewHandler(c *cache.Cache, resolve Resolver, maxAge int) *Handler {
-	return &Handler{cache: c, resolve: resolve, maxAge: maxAge}
+func New(c *Cache, resolve Resolver, maxAge time.Duration) *Handler {
+	return &Handler{cache: c.c, resolve: resolve, maxAge: int(maxAge.Seconds())}
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -155,7 +145,7 @@ func (h *Handler) serveCacheHit(
 	h.setCommonHeaders(w, reqCtx, entry.ContentType, entry.ETag)
 
 	http.ServeContent(w, r, "", entry.StoredAt, entry.Body)
-	atomic.AddInt64(&h.BytesOut, entry.Size)
+	atomic.AddInt64(&h.bytesOut, entry.Size)
 }
 
 func (h *Handler) setCommonHeaders(
@@ -188,7 +178,7 @@ func (h *Handler) handleCacheMiss(w http.ResponseWriter, r *http.Request, reqCtx
 				continue
 			}
 
-			if errors.Is(err, storage.ErrNotFound) {
+			if errors.Is(err, ErrNotFound) {
 				http.Error(w, "Not Found", http.StatusNotFound)
 			} else {
 				http.Error(w, "Origin IO Error", http.StatusBadGateway)
@@ -207,13 +197,13 @@ func (h *Handler) handleCacheMiss(w http.ResponseWriter, r *http.Request, reqCtx
 
 func (h *Handler) fetchOrigin(
 	r *http.Request,
-	src storage.Driver,
+	src Source,
 	path string,
-) (*storage.Object, error) {
-	atomic.AddInt64(&h.OriginCalls, 1)
+) (*Object, error) {
+	atomic.AddInt64(&h.originCalls, 1)
 
 	obj, err := src.Fetch(r.Context(), path)
-	if errors.Is(err, storage.ErrNotFound) {
+	if errors.Is(err, ErrNotFound) {
 		slog.Debug("origin object not found", "path", path)
 	} else if err != nil {
 		slog.Error("origin fetch failed", "err", err, "path", path)
@@ -228,7 +218,7 @@ func (h *Handler) serveOrigin(
 	w http.ResponseWriter,
 	r *http.Request,
 	reqCtx requestContext,
-	obj *storage.Object,
+	obj *Object,
 ) {
 	if !h.willTransform(reqCtx, obj.ContentType) {
 		w.Header().Set("X-Cache", "MISS")
@@ -241,7 +231,7 @@ func (h *Handler) serveOrigin(
 		}
 
 		http.ServeContent(w, r, "", obj.LastModified, obj.Body)
-		atomic.AddInt64(&h.BytesOut, obj.Size)
+		atomic.AddInt64(&h.bytesOut, obj.Size)
 
 		return
 	}
@@ -264,7 +254,7 @@ func (h *Handler) streamAndCache(
 	w http.ResponseWriter,
 	r *http.Request,
 	key string,
-	obj *storage.Object,
+	obj *Object,
 ) {
 	dataBytes, err := io.ReadAll(obj.Body)
 	if err != nil {
@@ -277,7 +267,7 @@ func (h *Handler) streamAndCache(
 	h.asyncCache(key, dataBytes, obj.ContentType)
 
 	http.ServeContent(w, r, "", obj.LastModified, bytes.NewReader(dataBytes))
-	atomic.AddInt64(&h.BytesOut, int64(len(dataBytes)))
+	atomic.AddInt64(&h.bytesOut, int64(len(dataBytes)))
 }
 
 func (h *Handler) willTransform(reqCtx requestContext, contentType string) bool {
@@ -347,5 +337,26 @@ func (h *Handler) serveResponse(
 	h.setCommonHeaders(w, reqCtx, contentType, "")
 
 	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data))
-	atomic.AddInt64(&h.BytesOut, size)
+	atomic.AddInt64(&h.bytesOut, size)
+}
+
+func (h *Handler) Metrics() string {
+	return h.cache.Stats() + fmt.Sprintf(`# HELP bobr_bytes_out_total Total bytes written to clients
+# TYPE bobr_bytes_out_total counter
+bobr_bytes_out_total %d
+# HELP bobr_s3_calls_total Total origin fetch calls
+# TYPE bobr_s3_calls_total counter
+bobr_s3_calls_total %d
+# HELP bobr_cache_flushed_total Total number of evicted items
+# TYPE bobr_cache_flushed_total counter
+bobr_cache_flushed_total %d
+# HELP bobr_cache_flushed_bytes_total Total bytes size of evicted items
+# TYPE bobr_cache_flushed_bytes_total counter
+bobr_cache_flushed_bytes_total %d
+`,
+		atomic.LoadInt64(&h.bytesOut),
+		atomic.LoadInt64(&h.originCalls),
+		atomic.LoadInt64(&h.cache.Flushed),
+		atomic.LoadInt64(&h.cache.FlushedBytes),
+	)
 }
