@@ -16,6 +16,7 @@ import (
 	"github.com/azuradara/bobr/internal/config"
 	"github.com/azuradara/bobr/internal/storage"
 	"github.com/azuradara/bobr/internal/transform"
+	"github.com/h2non/bimg"
 )
 
 type Handler struct {
@@ -41,7 +42,7 @@ type requestContext struct {
 	transformParams     transform.Params
 	effectivePath       string
 	effectiveTransforms config.TransformsConfig
-	webp                bool
+	format              bimg.ImageType
 }
 
 func NewHandler(c *cache.Cache, hosts map[string]config.HostConfig, maxAge int) *Handler {
@@ -184,10 +185,11 @@ func (h *Handler) resolveRequest(
 		ctx.cacheKey += ctx.transformParams.CacheKey()
 	}
 
-	ctx.webp = effectiveTransforms.Optimize &&
-		strings.Contains(r.Header.Get("Accept"), "image/webp")
-	if ctx.webp {
-		ctx.cacheKey += "_opt"
+	if effectiveTransforms.Optimize {
+		ctx.format = transform.Format(r.Header.Get("Accept"))
+		if ctx.format != bimg.UNKNOWN {
+			ctx.cacheKey += "_" + bimg.ImageTypeName(ctx.format)
+		}
 	}
 
 	if hostCfg.Bustable && r.URL.RawQuery != "" && ctx.transformParams.Empty() {
@@ -379,7 +381,7 @@ func (h *Handler) willTransform(reqCtx requestContext, contentType string) bool 
 
 	t := reqCtx.effectiveTransforms
 
-	return reqCtx.webp || (t.Resize && !reqCtx.transformParams.Empty())
+	return t.Optimize || (t.Resize && !reqCtx.transformParams.Empty())
 }
 
 func (h *Handler) selectOrigins(router *hostRouter, path string) []config.OriginConfig {
@@ -405,13 +407,13 @@ func (h *Handler) processContent(
 	transforms, transformParams := reqCtx.effectiveTransforms, reqCtx.transformParams
 	shouldTransform := transforms.Resize && !transformParams.Empty() &&
 		transform.IsImage(contentType)
-	shouldOptimize := reqCtx.webp && transform.IsImage(contentType)
+	shouldOptimize := transforms.Optimize && transform.IsImage(contentType)
 
 	if shouldTransform || shouldOptimize {
 		transformed, newContentType, err := transform.Apply(
 			dataBytes,
 			transformParams,
-			shouldOptimize,
+			reqCtx.format,
 			transforms.Lossless,
 		)
 		if err != nil {

@@ -11,19 +11,21 @@ import (
 
 	"github.com/azuradara/bobr/internal/cache"
 	"github.com/azuradara/bobr/internal/config"
+	"github.com/h2non/bimg"
 	"github.com/stretchr/testify/assert"
 )
 
-func TestHandler_WebpOnlyWhenAccepted(t *testing.T) {
-	var buf bytes.Buffer
-	assert.NoError(t, jpeg.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 40, 30)), nil))
+func acceptHandler(t *testing.T, body []byte, contentType string) *Handler {
+	t.Helper()
 
 	tmpDir, _ := os.MkdirTemp("", "bobr-accept-test")
 	t.Cleanup(func() { _ = os.RemoveAll(tmpDir) })
 
-	c, err := cache.New(
-		config.CacheConfig{Dir: tmpDir + "/blob", DbDir: tmpDir + "/db", MaxSize: "10MB"},
-	)
+	c, err := cache.New(config.CacheConfig{
+		Dir:     tmpDir + "/blob",
+		DbDir:   tmpDir + "/db",
+		MaxSize: "10MB",
+	})
 	assert.NoError(t, err)
 	t.Cleanup(func() { _ = c.Close() })
 
@@ -33,19 +35,39 @@ func TestHandler_WebpOnlyWhenAccepted(t *testing.T) {
 			Origins:    []config.OriginConfig{{Name: "img"}},
 		},
 	}, 14400)
-	h.driverCache["img"] = &staticDriver{body: buf.Bytes(), contentType: "image/jpeg"}
+	h.driverCache["img"] = &staticDriver{body: body, contentType: contentType}
 
-	for _, tc := range []struct{ accept, url, want string }{
-		{"image/avif,image/webp,*/*", "/a.jpg", "image/webp"},
-		{"*/*", "/a.jpg", "image/jpeg"},
-		{"*/*", "/a.jpg?width=20", "image/jpeg"},
-		{"image/webp,*/*", "/a.jpg?width=20", "image/webp"},
-		{"*/*", "/a.jpg?width=20", "image/jpeg"},
+	return h
+}
+
+func TestHandler_FormatByAccept(t *testing.T) {
+	var buf bytes.Buffer
+	assert.NoError(t, jpeg.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 40, 30)), nil))
+
+	heic, err := bimg.NewImage(buf.Bytes()).Convert(bimg.HEIF)
+	assert.NoError(t, err)
+
+	jpg := acceptHandler(t, buf.Bytes(), "image/jpeg")
+	hc := acceptHandler(t, heic, "image/heic")
+
+	for _, tc := range []struct {
+		h                 *Handler
+		accept, url, want string
+	}{
+		{jpg, "image/avif,image/webp,*/*", "/a.jpg", "image/avif"},
+		{jpg, "image/webp,*/*", "/a.jpg", "image/webp"},
+		{jpg, "*/*", "/a.jpg", "image/jpeg"},
+		{jpg, "image/webp,*/*", "/a.jpg?width=20", "image/webp"},
+		{jpg, "*/*", "/a.jpg?width=20", "image/jpeg"},
+		{jpg, "image/avif,*/*", "/a.jpg?width=20", "image/avif"},
+		{hc, "*/*", "/a.heic", "image/jpeg"},
+		{hc, "image/webp,*/*", "/a.heic", "image/webp"},
+		{hc, "image/avif,*/*", "/a.heic?width=20", "image/avif"},
 	} {
 		req := httptest.NewRequest(http.MethodGet, "http://example.com"+tc.url, nil)
 		req.Header.Set("Accept", tc.accept)
 		w := httptest.NewRecorder()
-		h.ServeHTTP(w, req)
+		tc.h.ServeHTTP(w, req)
 
 		assert.Equal(t, tc.want, w.Header().Get("Content-Type"), tc.accept+" "+tc.url)
 		assert.Equal(t, "Accept", w.Header().Get("Vary"))

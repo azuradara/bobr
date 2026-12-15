@@ -21,7 +21,7 @@ func staticWebp(t *testing.T, width, height int) []byte {
 func TestApply_ResizesStaticWebp(t *testing.T) {
 	src := staticWebp(t, 800, 600)
 
-	out, contentType, err := Apply(src, Params{Width: 200}, false, false)
+	out, contentType, err := Apply(src, Params{Width: 200}, bimg.UNKNOWN, false)
 	assert.NoError(t, err)
 	assert.Equal(t, "image/webp", contentType)
 
@@ -34,7 +34,7 @@ func TestApply_LeavesAnimatedGifAlone(t *testing.T) {
 	gif := []byte("GIF89a")
 	gif = append(gif, make([]byte, 32)...)
 
-	out, _, err := Apply(gif, Params{Width: 10}, false, false)
+	out, _, err := Apply(gif, Params{Width: 10}, bimg.UNKNOWN, false)
 	assert.NoError(t, err)
 	assert.Equal(t, gif, out)
 }
