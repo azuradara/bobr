@@ -44,7 +44,7 @@ func TestParseParams_Options(t *testing.T) {
 	assert.Equal(t, 5760, p.Width)
 	assert.Equal(t, &Rect{1, 2, 3, 4}, p.Region)
 	assert.Equal(t, &bimg.Color{R: 255, G: 0, B: 170}, p.Pad)
-	assert.Equal(t, "_tw5760h100c6r1,2,3,4pjpgq50", p.CacheKey())
+	assert.Equal(t, "_tw5760h100c6r1,2,3,4pff00aapjpgq50", p.CacheKey())
 
 	q, _ = url.ParseQuery("format=jpg&pad_color=00f")
 	assert.Equal(t, "_tp0000ffjpg", ParseParams(q).CacheKey())
