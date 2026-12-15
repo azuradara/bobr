@@ -21,7 +21,7 @@ type Server struct {
 
 func New(cfg *config.Config, cache *cache.Cache, hosts map[string]config.HostConfig) *Server {
 	mux := http.NewServeMux()
-	proxyHandler := NewHandler(cache, hosts, cfg.MaxAgeSeconds())
+	proxyHandler := NewHandler(cache, NewHosts(hosts).Resolve, cfg.MaxAgeSeconds())
 
 	srv := &Server{
 		middleware: []Middleware{},

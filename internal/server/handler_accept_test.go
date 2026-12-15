@@ -30,15 +30,15 @@ func acceptHandler(t *testing.T, body []byte, contentType string, optimize bool)
 	assert.NoError(t, err)
 	t.Cleanup(func() { _ = c.Close() })
 
-	h := NewHandler(c, map[string]config.HostConfig{
+	hs := NewHosts(map[string]config.HostConfig{
 		"example.com": {
 			Transforms: config.TransformsConfig{Optimize: optimize, Resize: true},
 			Origins:    []config.OriginConfig{{Name: "img"}},
 		},
-	}, 14400)
-	h.driverCache["img"] = &staticDriver{body: body, contentType: contentType}
+	})
+	hs.drivers["img"] = &staticDriver{body: body, contentType: contentType}
 
-	return h
+	return NewHandler(c, hs.Resolve, 14400)
 }
 
 func TestHandler_FormatByAccept(t *testing.T) {

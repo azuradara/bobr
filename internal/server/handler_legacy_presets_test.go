@@ -72,14 +72,15 @@ func TestLegacyPresets(t *testing.T) {
 		},
 	}
 
-	h := NewHandler(c, hosts, 14400)
+	hs := NewHosts(hosts)
+	h := NewHandler(c, hs.Resolve, 14400)
 
 	driver := &MockDriver{
 		files: map[string][]byte{
 			"/image.png": []byte("fake_png_data"),
 		},
 	}
-	h.driverCache["mock"] = driver
+	hs.drivers["mock"] = driver
 
 	tests := []struct {
 		name          string

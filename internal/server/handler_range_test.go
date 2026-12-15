@@ -49,8 +49,9 @@ func rangeHandler(t *testing.T, body []byte, contentType string) *Handler {
 		},
 	}
 
-	h := NewHandler(c, hosts, 14400)
-	h.driverCache["vid"] = &staticDriver{body: body, contentType: contentType}
+	hs := NewHosts(hosts)
+	hs.drivers["vid"] = &staticDriver{body: body, contentType: contentType}
+	h := NewHandler(c, hs.Resolve, 14400)
 
 	return h
 }

@@ -60,12 +60,33 @@ TRANSFORMS (URL params)
   ?focal=X,Y  Focal point in percent, centers crop=center on it (needs width and height)
 
   With optimize, an image is converted to AVIF when the Accept header has
-  image/avif, and to WebP when it has image/webp. Other clients get the original
-  format, except HEIC and AVIF originals and PNGs without alpha, which are
-  converted to JPEG. Image responses have Vary: Accept.
+  image/avif, and to WebP when it has image/webp. Other clients get JPEG, or PNG
+  for an image with alpha. An image that is already in that format and has no
+  resize params is served unchanged. Image responses have Vary: Accept.
 
   Applies to JPEG, PNG, WEBP, HEIF and AVIF. Animated images and every other type
   are served unchanged. Range requests are served for all types.
+
+LIBRARY
+  Use the bobr package to serve the same handler with your own routing. Your
+  resolver maps each request to its sources, the object key and the transforms.
+
+    c, _ := bobr.OpenCache(bobr.CacheConfig{Dir: ".cache", DbDir: ".db", MaxSize: "1GB"})
+    s3, _ := bobr.S3(map[string]string{"endpoint": "http://s3:8333/", "bucket": "files"})
+
+    h := bobr.New(c, func(r *http.Request) (bobr.Route, bool) {
+        return bobr.Route{
+            Sources:    []bobr.Source{s3},
+            Path:       "/" + r.Host + r.URL.Path,
+            Transforms: bobr.Transforms{Optimize: true, Resize: true},
+        }, true
+    }, 4*time.Hour)
+
+    http.ListenAndServe(":7040", h)
+
+  A source is any type with Fetch(ctx, key) (*bobr.Object, error), and it returns
+  bobr.ErrNotFound for a missing key. Sources are tried in order. A request is a
+  404 when the resolver returns false or no sources.
 
 MOTIVATION
   Needed a cheap and fast alternative to paying for a CDN.

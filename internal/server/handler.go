@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -20,22 +19,22 @@ import (
 )
 
 type Handler struct {
-	cache       *cache.Cache
-	hosts       map[string]*hostRouter
-	driverCache map[string]storage.Driver
-	maxAge      int
-	mu          sync.RWMutex
+	cache   *cache.Cache
+	resolve Resolver
+	maxAge  int
 
 	BytesOut    int64
 	OriginCalls int64
 }
 
-type hostRouter struct {
-	config  config.HostConfig
-	isRoot  bool
-	routes  map[string][]config.OriginConfig
-	origins []config.OriginConfig
+type Route struct {
+	Sources    []storage.Driver
+	Path       string
+	Transforms config.TransformsConfig
+	Bustable   bool
 }
+
+type Resolver func(*http.Request) (Route, bool)
 
 type requestContext struct {
 	cacheKey            string
@@ -43,46 +42,11 @@ type requestContext struct {
 	effectivePath       string
 	effectiveTransforms config.TransformsConfig
 	format              bimg.ImageType
+	sources             []storage.Driver
 }
 
-func NewHandler(c *cache.Cache, hosts map[string]config.HostConfig, maxAge int) *Handler {
-	h := &Handler{
-		cache:       c,
-		hosts:       make(map[string]*hostRouter),
-		driverCache: make(map[string]storage.Driver),
-		maxAge:      maxAge,
-	}
-
-	for name, hostCfg := range hosts {
-		router := &hostRouter{
-			config: hostCfg,
-			routes: make(map[string][]config.OriginConfig),
-		}
-
-		if len(hostCfg.Origins) > 0 {
-			firstPrefix := hostCfg.Origins[0].Prefix
-			if firstPrefix == "" || firstPrefix == "/" {
-				router.isRoot = true
-				router.origins = hostCfg.Origins
-			} else {
-				for _, o := range hostCfg.Origins {
-					router.routes[o.Prefix] = append(router.routes[o.Prefix], o)
-				}
-			}
-		}
-
-		h.hosts[name] = router
-
-		for _, originCfg := range hostCfg.Origins {
-			if _, exists := h.driverCache[originCfg.Name]; !exists {
-				if f, err := storage.NewDriver(originCfg); err == nil {
-					h.driverCache[originCfg.Name] = f
-				}
-			}
-		}
-	}
-
-	return h
+func NewHandler(c *cache.Cache, resolve Resolver, maxAge int) *Handler {
+	return &Handler{cache: c, resolve: resolve, maxAge: maxAge}
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -97,12 +61,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	router, ok := h.getHostRouter(w, r)
-	if !ok {
+	route, ok := h.resolve(r)
+	if !ok || len(route.Sources) == 0 {
+		http.Error(w, "Not Found", http.StatusNotFound)
+
 		return
 	}
 
-	reqCtx, err := h.resolveRequest(r, router)
+	reqCtx, err := h.resolveRequest(r, route)
 	if err != nil {
 		http.Error(w, "Not Found", http.StatusNotFound)
 
@@ -117,7 +83,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		slog.Error("cache error", "err", err)
 	}
 
-	h.handleCacheMiss(w, r, router, reqCtx)
+	h.handleCacheMiss(w, r, reqCtx)
 }
 
 func (h *Handler) handleOptions(w http.ResponseWriter, r *http.Request) bool {
@@ -134,49 +100,29 @@ func (h *Handler) handleOptions(w http.ResponseWriter, r *http.Request) bool {
 	return false
 }
 
-func (h *Handler) getHostRouter(w http.ResponseWriter, r *http.Request) (*hostRouter, bool) {
-	router, ok := h.hosts[r.Host]
-	if !ok {
-		if def, ok := h.hosts["_default"]; ok {
-			return def, true
-		}
-
-		http.Error(w, "Host not configured", http.StatusNotFound)
-
-		return nil, false
-	}
-
-	return router, true
-}
-
-func (h *Handler) resolveRequest(
-	r *http.Request,
-	router *hostRouter,
-) (requestContext, error) {
-	path := r.URL.Path
-	hostCfg := router.config
-	effectiveTransforms := hostCfg.Transforms
-
-	origins := h.selectOrigins(router, path)
-	if len(origins) > 0 && origins[0].Transforms != nil {
-		effectiveTransforms = *origins[0].Transforms
-	}
+func (h *Handler) resolveRequest(r *http.Request, route Route) (requestContext, error) {
+	effectiveTransforms := route.Transforms
 
 	ctx := requestContext{
-		effectivePath:       path,
-		cacheKey:            r.Host + path,
+		effectivePath:       route.Path,
+		cacheKey:            r.Host + r.URL.Path,
 		effectiveTransforms: effectiveTransforms,
+		sources:             route.Sources,
 	}
 
 	if len(effectiveTransforms.ResizePresets) > 0 {
 		//nolint:staticcheck // legacy feature
-		if orig, width, ok := transform.ParsePreset(path, effectiveTransforms.ResizePresets); ok {
+		if orig, width, ok := transform.ParsePreset(
+			route.Path,
+			effectiveTransforms.ResizePresets,
+		); ok {
 			ctx.transformParams = transform.Params{Width: width}
 			ctx.effectivePath = orig
-			ctx.cacheKey = r.Host + ctx.effectivePath + ctx.transformParams.CacheKey()
+			ctx.cacheKey = r.Host + strings.TrimSuffix(r.URL.Path, route.Path) + orig +
+				ctx.transformParams.CacheKey()
 		} else {
 			//nolint:staticcheck // legacy feature
-			if transform.IsPresetCandidate(path) {
+			if transform.IsPresetCandidate(route.Path) {
 				return requestContext{}, errors.New("invalid preset")
 			}
 		}
@@ -190,7 +136,7 @@ func (h *Handler) resolveRequest(
 		ctx.cacheKey += "_" + bimg.ImageTypeName(ctx.format)
 	}
 
-	if hostCfg.Bustable && r.URL.RawQuery != "" && ctx.transformParams.Empty() {
+	if route.Bustable && r.URL.RawQuery != "" && ctx.transformParams.Empty() {
 		ctx.cacheKey += "?" + r.URL.RawQuery
 	}
 
@@ -234,25 +180,11 @@ func (h *Handler) setCommonHeaders(
 	}
 }
 
-func (h *Handler) handleCacheMiss(
-	w http.ResponseWriter,
-	r *http.Request,
-	router *hostRouter,
-	reqCtx requestContext,
-) {
-	origins := h.selectOrigins(router, reqCtx.effectivePath)
-	if len(origins) == 0 {
-		http.Error(w, "Not Found", http.StatusNotFound)
-
-		return
-	}
-
-	for i, originCfg := range origins {
-		last := i == len(origins)-1
-
-		obj, err := h.fetchOrigin(r, originCfg, reqCtx.effectivePath)
+func (h *Handler) handleCacheMiss(w http.ResponseWriter, r *http.Request, reqCtx requestContext) {
+	for i, src := range reqCtx.sources {
+		obj, err := h.fetchOrigin(r, src, reqCtx.effectivePath)
 		if err != nil {
-			if !last {
+			if i < len(reqCtx.sources)-1 {
 				continue
 			}
 
@@ -275,43 +207,19 @@ func (h *Handler) handleCacheMiss(
 
 func (h *Handler) fetchOrigin(
 	r *http.Request,
-	originCfg config.OriginConfig,
+	src storage.Driver,
 	path string,
 ) (*storage.Object, error) {
-	originPath := path
-	if originCfg.Prefix != "" && originCfg.Prefix != "/" {
-		originPath = strings.TrimPrefix(path, originCfg.Prefix)
-		if !strings.HasPrefix(originPath, "/") {
-			originPath = "/" + originPath
-		}
-	}
-
-	driver, err := h.getDriver(originCfg)
-	if err != nil {
-		slog.Error("failed to create driver", "err", err, "origin", originCfg.Name)
-
-		return nil, err
-	}
-
 	atomic.AddInt64(&h.OriginCalls, 1)
 
-	obj, err := driver.Fetch(r.Context(), originPath)
-	if err != nil {
-		if errors.Is(err, storage.ErrNotFound) {
-			slog.Debug("origin object not found", "path", originPath, "origin", originCfg.Name)
-		} else {
-			slog.Error(
-				"origin fetch failed",
-				"err", err,
-				"path", originPath,
-				"origin", originCfg.Name,
-			)
-		}
-
-		return nil, err
+	obj, err := src.Fetch(r.Context(), path)
+	if errors.Is(err, storage.ErrNotFound) {
+		slog.Debug("origin object not found", "path", path)
+	} else if err != nil {
+		slog.Error("origin fetch failed", "err", err, "path", path)
 	}
 
-	return obj, nil
+	return obj, err
 }
 
 // Objects that no transform will touch are streamed straight through, so a large
@@ -382,21 +290,6 @@ func (h *Handler) willTransform(reqCtx requestContext, contentType string) bool 
 	return t.Optimize || (t.Resize && !reqCtx.transformParams.Empty())
 }
 
-func (h *Handler) selectOrigins(router *hostRouter, path string) []config.OriginConfig {
-	if router.isRoot {
-		return router.origins
-	}
-
-	parts := strings.SplitN(path, "/", 3)
-	if len(parts) < 2 {
-		return nil
-	}
-
-	requestPrefix := "/" + parts[1]
-
-	return router.routes[requestPrefix]
-}
-
 func (h *Handler) processContent(
 	reqCtx requestContext,
 	dataBytes []byte,
@@ -455,32 +348,4 @@ func (h *Handler) serveResponse(
 
 	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data))
 	atomic.AddInt64(&h.BytesOut, size)
-}
-
-func (h *Handler) getDriver(cfg config.OriginConfig) (storage.Driver, error) {
-	key := cfg.Name
-
-	h.mu.RLock()
-	f, ok := h.driverCache[key]
-	h.mu.RUnlock()
-
-	if ok {
-		return f, nil
-	}
-
-	h.mu.Lock()
-	defer h.mu.Unlock()
-
-	if f, ok := h.driverCache[key]; ok {
-		return f, nil
-	}
-
-	f, err := storage.NewDriver(cfg)
-	if err != nil {
-		return nil, err
-	}
-
-	h.driverCache[key] = f
-
-	return f, nil
 }

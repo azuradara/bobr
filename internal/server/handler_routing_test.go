@@ -1,6 +1,8 @@
 package server
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"testing"
 
@@ -80,12 +82,8 @@ func TestHandler_selectOrigins(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			h := NewHandler(nil, map[string]config.HostConfig{
-				"test.com": tt.hostCfg,
-			}, 14400)
-
-			router := h.hosts["test.com"]
-			got := h.selectOrigins(router, tt.requestPath)
+			hs := NewHosts(map[string]config.HostConfig{"test.com": tt.hostCfg})
+			got := hs.selectOrigins(hs.hosts["test.com"], tt.requestPath)
 
 			var gotNames []string
 			for _, o := range got {
@@ -100,5 +98,28 @@ func TestHandler_selectOrigins(t *testing.T) {
 				t.Errorf("selectOrigins() = %v, want %v", gotNames, tt.want)
 			}
 		})
+	}
+}
+
+func TestHosts_ResolveStripsPrefix(t *testing.T) {
+	hs := NewHosts(map[string]config.HostConfig{
+		"cdn.test": {
+			Bustable: true,
+			Origins:  []config.OriginConfig{{Name: "stores", Prefix: "/stores"}},
+		},
+	})
+	hs.drivers["stores"] = &staticDriver{}
+
+	route, ok := hs.Resolve(
+		httptest.NewRequest(http.MethodGet, "http://cdn.test/stores/a/b.jpg", nil),
+	)
+	if !ok || route.Path != "/a/b.jpg" || !route.Bustable || len(route.Sources) != 1 {
+		t.Fatalf("route: %+v %v", route, ok)
+	}
+
+	if _, ok := hs.Resolve(
+		httptest.NewRequest(http.MethodGet, "http://other.test/stores/a.jpg", nil),
+	); ok {
+		t.Fatal("unknown host resolved")
 	}
 }
