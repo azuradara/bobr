@@ -136,7 +136,7 @@ func (h *Handler) resolveRequest(r *http.Request, route Route) (requestContext, 
 		ctx.cacheKey += "_" + bimg.ImageTypeName(ctx.format)
 	}
 
-	if route.Bustable && r.URL.RawQuery != "" && ctx.transformParams.Empty() {
+	if route.Bustable && r.URL.RawQuery != "" {
 		ctx.cacheKey += "?" + r.URL.RawQuery
 	}
 

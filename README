@@ -48,6 +48,8 @@ CONFIG
                    allowed. Behind a proxy the client is taken from X-Real-IP, so
                    a public request through nginx is matched on its real address.
   max_object_size  Objects above it are served but never cached.
+  bustable         The whole query string is part of the cache key, so a new ?v=
+                   gets a new entry.
 
 ENDPOINTS
   /metrics /_stats  Prometheus text format, restricted to metrics.allow
