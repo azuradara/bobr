@@ -123,7 +123,18 @@ func IsImage(contentType string) bool {
 	return strings.HasPrefix(contentType, "image/")
 }
 
-func Apply(data []byte, p Params, optimize bool, lossless bool) ([]byte, string, error) {
+func Format(accept string) bimg.ImageType {
+	switch {
+	case strings.Contains(accept, "image/avif"):
+		return bimg.AVIF
+	case strings.Contains(accept, "image/webp"):
+		return bimg.WEBP
+	default:
+		return bimg.JPEG
+	}
+}
+
+func Apply(data []byte, p Params, format bimg.ImageType, lossless bool) ([]byte, string, error) {
 	imageType := bimg.DetermineImageType(data)
 
 	switch imageType {
@@ -143,6 +154,14 @@ func Apply(data []byte, p Params, optimize bool, lossless bool) ([]byte, string,
 		return nil, "", err
 	}
 
+	if format == bimg.JPEG && meta.Alpha {
+		format = bimg.PNG
+	}
+
+	if (format == bimg.UNKNOWN || format == imageType) && p.Empty() {
+		return data, getContentType(data, imageType), nil
+	}
+
 	opts := bimg.Options{
 		Quality:       84,
 		StripMetadata: true,
@@ -151,12 +170,13 @@ func Apply(data []byte, p Params, optimize bool, lossless bool) ([]byte, string,
 		Interpolator:  bimg.Bicubic,
 	}
 
-	if optimize {
-		opts.Quality = 84
+	opts.Type = format
+	switch format {
+	case bimg.WEBP:
 		opts.Lossless = lossless
-		if imageType != bimg.GIF {
-			opts.Type = bimg.WEBP
-		}
+	case bimg.AVIF:
+		opts.Quality = 60
+		opts.Speed = 7
 	}
 
 	if p.focused() {
@@ -184,14 +204,7 @@ func Apply(data []byte, p Params, optimize bool, lossless bool) ([]byte, string,
 		return nil, "", err
 	}
 
-	var contentType string
-	if optimize && imageType != bimg.GIF {
-		contentType = "image/webp"
-	} else {
-		contentType = getContentType(result, bimg.DetermineImageType(result))
-	}
-
-	return result, contentType, nil
+	return result, getContentType(result, bimg.DetermineImageType(result)), nil
 }
 
 func IsAnimated(data []byte) bool {
@@ -244,7 +257,7 @@ func IsAnimated(data []byte) bool {
 }
 
 func Optimize(data []byte) ([]byte, string, error) {
-	return Apply(data, Params{}, true, false)
+	return Apply(data, Params{}, bimg.WEBP, false)
 }
 
 func cropToGravity(c Crop) bimg.Gravity {

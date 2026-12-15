@@ -16,6 +16,7 @@ import (
 	"github.com/azuradara/bobr/internal/config"
 	"github.com/azuradara/bobr/internal/storage"
 	"github.com/azuradara/bobr/internal/transform"
+	"github.com/h2non/bimg"
 )
 
 type Handler struct {
@@ -41,6 +42,7 @@ type requestContext struct {
 	transformParams     transform.Params
 	effectivePath       string
 	effectiveTransforms config.TransformsConfig
+	format              bimg.ImageType
 }
 
 func NewHandler(c *cache.Cache, hosts map[string]config.HostConfig, maxAge int) *Handler {
@@ -108,7 +110,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if entry, err := h.cache.Get(reqCtx.cacheKey); err == nil {
-		h.serveCacheHit(w, r, entry)
+		h.serveCacheHit(w, r, reqCtx, entry)
 
 		return
 	} else if !errors.Is(err, cache.ErrNotFound) {
@@ -184,7 +186,8 @@ func (h *Handler) resolveRequest(
 	}
 
 	if effectiveTransforms.Optimize {
-		ctx.cacheKey += "_opt"
+		ctx.format = transform.Format(r.Header.Get("Accept"))
+		ctx.cacheKey += "_" + bimg.ImageTypeName(ctx.format)
 	}
 
 	if hostCfg.Bustable && r.URL.RawQuery != "" && ctx.transformParams.Empty() {
@@ -194,18 +197,32 @@ func (h *Handler) resolveRequest(
 	return ctx, nil
 }
 
-func (h *Handler) serveCacheHit(w http.ResponseWriter, r *http.Request, entry *cache.Entry) {
+func (h *Handler) serveCacheHit(
+	w http.ResponseWriter,
+	r *http.Request,
+	reqCtx requestContext,
+	entry *cache.Entry,
+) {
 	defer func() { _ = entry.Body.Close() }()
 
 	w.Header().Set("X-Cache", "HIT")
-	h.setCommonHeaders(w, entry.ContentType, entry.ETag)
+	h.setCommonHeaders(w, reqCtx, entry.ContentType, entry.ETag)
 
 	http.ServeContent(w, r, "", entry.StoredAt, entry.Body)
 	atomic.AddInt64(&h.BytesOut, entry.Size)
 }
 
-func (h *Handler) setCommonHeaders(w http.ResponseWriter, contentType, etag string) {
+func (h *Handler) setCommonHeaders(
+	w http.ResponseWriter,
+	reqCtx requestContext,
+	contentType, etag string,
+) {
 	w.Header().Set("Accept-Ranges", "bytes")
+
+	if reqCtx.effectiveTransforms.Optimize && transform.IsImage(contentType) {
+		w.Header().Set("Vary", "Accept")
+	}
+
 	w.Header().Set("Cache-Control", "public, max-age="+strconv.Itoa(h.maxAge))
 
 	if contentType != "" {
@@ -307,7 +324,7 @@ func (h *Handler) serveOrigin(
 ) {
 	if !h.willTransform(reqCtx, obj.ContentType) {
 		w.Header().Set("X-Cache", "MISS")
-		h.setCommonHeaders(w, obj.ContentType, obj.ETag)
+		h.setCommonHeaders(w, reqCtx, obj.ContentType, obj.ETag)
 
 		if h.cache.Cacheable(obj.Size) {
 			h.streamAndCache(w, r, reqCtx.cacheKey, obj)
@@ -329,15 +346,10 @@ func (h *Handler) serveOrigin(
 		return
 	}
 
-	dataBytes, contentType, size := h.processContent(
-		reqCtx.effectiveTransforms,
-		reqCtx.transformParams,
-		dataBytes,
-		obj.ContentType,
-	)
+	dataBytes, contentType, size := h.processContent(reqCtx, dataBytes, obj.ContentType)
 
 	h.asyncCache(reqCtx.cacheKey, dataBytes, contentType)
-	h.serveResponse(w, r, dataBytes, size, contentType)
+	h.serveResponse(w, r, reqCtx, dataBytes, size, contentType)
 }
 
 func (h *Handler) streamAndCache(
@@ -386,11 +398,11 @@ func (h *Handler) selectOrigins(router *hostRouter, path string) []config.Origin
 }
 
 func (h *Handler) processContent(
-	transforms config.TransformsConfig,
-	transformParams transform.Params,
+	reqCtx requestContext,
 	dataBytes []byte,
 	contentType string,
 ) ([]byte, string, int64) {
+	transforms, transformParams := reqCtx.effectiveTransforms, reqCtx.transformParams
 	shouldTransform := transforms.Resize && !transformParams.Empty() &&
 		transform.IsImage(contentType)
 	shouldOptimize := transforms.Optimize && transform.IsImage(contentType)
@@ -399,7 +411,7 @@ func (h *Handler) processContent(
 		transformed, newContentType, err := transform.Apply(
 			dataBytes,
 			transformParams,
-			shouldOptimize,
+			reqCtx.format,
 			transforms.Lossless,
 		)
 		if err != nil {
@@ -429,6 +441,7 @@ func (h *Handler) asyncCache(key string, data []byte, contentType string) {
 func (h *Handler) serveResponse(
 	w http.ResponseWriter,
 	r *http.Request,
+	reqCtx requestContext,
 	data []byte,
 	size int64,
 	contentType string,
@@ -438,7 +451,7 @@ func (h *Handler) serveResponse(
 	}
 
 	w.Header().Set("X-Cache", "MISS")
-	h.setCommonHeaders(w, contentType, "")
+	h.setCommonHeaders(w, reqCtx, contentType, "")
 
 	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data))
 	atomic.AddInt64(&h.BytesOut, size)

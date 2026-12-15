@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"testing"
 
+	"github.com/h2non/bimg"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -48,7 +49,7 @@ func TestApply_CropsAroundTheFocalPoint(t *testing.T) {
 
 	for focal, want := range map[string]color.RGBA{"10,50": {R: 255, A: 255}, "90,50": {B: 255, A: 255}} {
 		q, _ := url.ParseQuery("width=50&height=50&crop=center&focal=" + focal)
-		out, _, err := Apply(src, ParseParams(q), false, false)
+		out, _, err := Apply(src, ParseParams(q), bimg.PNG, false)
 		require.NoError(t, err)
 
 		img, _, err := image.Decode(bytes.NewReader(out))
@@ -67,7 +68,7 @@ func TestApply_CropsAroundTheFocalPoint(t *testing.T) {
 
 func TestApply_FocalCropNeverEnlarges(t *testing.T) {
 	q, _ := url.ParseQuery("width=800&height=400&crop=center&focal=90,50")
-	out, _, err := Apply(halves(t, 400, 100), ParseParams(q), false, false)
+	out, _, err := Apply(halves(t, 400, 100), ParseParams(q), bimg.PNG, false)
 	require.NoError(t, err)
 
 	img, _, err := image.Decode(bytes.NewReader(out))
