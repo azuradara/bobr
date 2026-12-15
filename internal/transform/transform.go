@@ -130,7 +130,7 @@ func Format(accept string) bimg.ImageType {
 	case strings.Contains(accept, "image/webp"):
 		return bimg.WEBP
 	default:
-		return bimg.UNKNOWN
+		return bimg.JPEG
 	}
 }
 
@@ -138,11 +138,7 @@ func Apply(data []byte, p Params, format bimg.ImageType, lossless bool) ([]byte,
 	imageType := bimg.DetermineImageType(data)
 
 	switch imageType {
-	case bimg.HEIF, bimg.AVIF:
-		if format == bimg.UNKNOWN {
-			format = bimg.JPEG
-		}
-	case bimg.JPEG:
+	case bimg.JPEG, bimg.HEIF, bimg.AVIF:
 	case bimg.PNG, bimg.WEBP:
 		if IsAnimated(data) {
 			return data, getContentType(data, imageType), nil
@@ -158,11 +154,11 @@ func Apply(data []byte, p Params, format bimg.ImageType, lossless bool) ([]byte,
 		return nil, "", err
 	}
 
-	if format == bimg.UNKNOWN && imageType == bimg.PNG && !meta.Alpha {
-		format = bimg.JPEG
+	if format == bimg.JPEG && meta.Alpha {
+		format = bimg.PNG
 	}
 
-	if format == bimg.UNKNOWN && p.Empty() {
+	if (format == bimg.UNKNOWN || format == imageType) && p.Empty() {
 		return data, getContentType(data, imageType), nil
 	}
 

@@ -187,9 +187,7 @@ func (h *Handler) resolveRequest(
 
 	if effectiveTransforms.Optimize {
 		ctx.format = transform.Format(r.Header.Get("Accept"))
-		if ctx.format != bimg.UNKNOWN {
-			ctx.cacheKey += "_" + bimg.ImageTypeName(ctx.format)
-		}
+		ctx.cacheKey += "_" + bimg.ImageTypeName(ctx.format)
 	}
 
 	if hostCfg.Bustable && r.URL.RawQuery != "" && ctx.transformParams.Empty() {

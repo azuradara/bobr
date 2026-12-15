@@ -16,7 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-func acceptHandler(t *testing.T, body []byte, contentType string) *Handler {
+func acceptHandler(t *testing.T, body []byte, contentType string, optimize bool) *Handler {
 	t.Helper()
 
 	tmpDir, _ := os.MkdirTemp("", "bobr-accept-test")
@@ -32,7 +32,7 @@ func acceptHandler(t *testing.T, body []byte, contentType string) *Handler {
 
 	h := NewHandler(c, map[string]config.HostConfig{
 		"example.com": {
-			Transforms: config.TransformsConfig{Optimize: true, Resize: true},
+			Transforms: config.TransformsConfig{Optimize: optimize, Resize: true},
 			Origins:    []config.OriginConfig{{Name: "img"}},
 		},
 	}, 14400)
@@ -52,10 +52,11 @@ func TestHandler_FormatByAccept(t *testing.T) {
 	assert.NoError(t, png.Encode(&opaque, image.NewGray(image.Rect(0, 0, 40, 30))))
 	assert.NoError(t, png.Encode(&clear, image.NewNRGBA(image.Rect(0, 0, 40, 30))))
 
-	jpg := acceptHandler(t, buf.Bytes(), "image/jpeg")
-	op := acceptHandler(t, opaque.Bytes(), "image/png")
-	cl := acceptHandler(t, clear.Bytes(), "image/png")
-	hc := acceptHandler(t, heic, "image/heic")
+	jpg := acceptHandler(t, buf.Bytes(), "image/jpeg", true)
+	op := acceptHandler(t, opaque.Bytes(), "image/png", true)
+	cl := acceptHandler(t, clear.Bytes(), "image/png", true)
+	plain := acceptHandler(t, opaque.Bytes(), "image/png", false)
+	hc := acceptHandler(t, heic, "image/heic", true)
 
 	for _, tc := range []struct {
 		h                 *Handler
@@ -74,6 +75,7 @@ func TestHandler_FormatByAccept(t *testing.T) {
 		{op, "*/*", "/a.png?width=20", "image/jpeg"},
 		{cl, "*/*", "/a.png", "image/png"},
 		{cl, "image/webp,*/*", "/a.png", "image/webp"},
+		{plain, "image/avif,*/*", "/a.png?width=20", "image/png"},
 	} {
 		req := httptest.NewRequest(http.MethodGet, "http://example.com"+tc.url, nil)
 		req.Header.Set("Accept", tc.accept)
@@ -81,6 +83,6 @@ func TestHandler_FormatByAccept(t *testing.T) {
 		tc.h.ServeHTTP(w, req)
 
 		assert.Equal(t, tc.want, w.Header().Get("Content-Type"), tc.accept+" "+tc.url)
-		assert.Equal(t, "Accept", w.Header().Get("Vary"))
+		assert.Equal(t, tc.h != plain, w.Header().Get("Vary") == "Accept")
 	}
 }
