@@ -59,6 +59,10 @@ TRANSFORMS (URL params)
   ?crop=X     Crop (center, top, bottom, left, right)
   ?focal=X,Y  Focal point in percent, centers crop=center on it (needs width and height)
 
+  With optimize, an image is converted to WebP only when the Accept header has
+  image/webp. Other clients get the original format. Image responses have
+  Vary: Accept.
+
   Applies to JPEG, PNG, WEBP, HEIF and AVIF. Animated images and every other type
   are served unchanged. Range requests are served for all types.
 
