@@ -69,9 +69,18 @@ TRANSFORMS (URL params)
   are served unchanged. Range requests are served for all types.
 
 LIBRARY
-    h := bobr.New(cache, func(r *http.Request) (bobr.Route, bool) {
-        return bobr.Route{Sources: []bobr.Source{s3}, Path: r.URL.Path}, true
+    c, _ := bobr.OpenCache(bobr.CacheConfig{Dir: ".cache", DbDir: ".db", MaxSize: "1GB"})
+    s3, _ := bobr.S3(map[string]string{"endpoint": "http://s3:8333/", "bucket": "files"})
+
+    h := bobr.New(c, func(r *http.Request) (bobr.Route, bool) {
+        return bobr.Route{
+            Sources:    []bobr.Source{s3},
+            Path:       "/" + r.Host + r.URL.Path,
+            Transforms: bobr.Transforms{Optimize: true, Resize: true},
+        }, true
     }, 4*time.Hour)
+
+    http.ListenAndServe(":7040", h)
 
   A source has Fetch(ctx, key) and returns bobr.ErrNotFound for a missing key.
   Sources are tried in order. false or no sources is a 404.
