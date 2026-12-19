@@ -31,11 +31,19 @@ type Transforms struct {
 	ResizePresets map[string]int `yaml:"resize_presets"`
 }
 
+type CacheMode int
+
+const (
+	CacheDisk CacheMode = iota
+	CacheOff
+)
+
 type Route struct {
 	Sources    []Source
 	Path       string
 	Transforms Transforms
 	Bustable   bool
+	Cache      CacheMode
 }
 
 type Resolver func(*http.Request) (Route, bool)

@@ -4,10 +4,12 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 
 	"github.com/azuradara/bobr"
+	"github.com/azuradara/bobr/fs"
 	"github.com/azuradara/bobr/internal/config"
 	"github.com/azuradara/bobr/s3"
 )
@@ -137,6 +139,8 @@ func newSource(cfg config.OriginConfig) (bobr.Source, error) {
 			SecretKey: cfg.Config["secret_key"],
 			Bucket:    cfg.Config["bucket"],
 		})
+	case "fs":
+		return fs.New(os.DirFS(cfg.Config["dir"])), nil
 	default:
 		return nil, fmt.Errorf("unknown origin type %q for origin %s", cfg.Type, cfg.Name)
 	}

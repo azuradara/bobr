@@ -41,6 +41,10 @@ CONFIG
           type:   s3
           transforms: { optimize: false } # Override
           config: { bucket: ..., endpoint: ..., region: ..., access_key: ..., secret_key: ... }
+        - name:   static
+          prefix: /static
+          type:   fs
+          config: { dir: /srv/static }
 
   max_age          Cache-Control max-age sent to clients. Default 4h.
   timeouts.write   Raise it before serving large objects. Default 5m.
@@ -90,6 +94,10 @@ LIBRARY
 
   A source has Fetch(ctx, key) and returns bobr.ErrNotFound for a missing key.
   Sources are tried in order. false or no sources is a 404.
+
+  fs.New(fsys) serves the files of an fs.FS, such as os.DirFS(dir). A route with
+  Cache: bobr.CacheOff is read from its source on every request and is not stored
+  in the disk cache.
 
 MOTIVATION
   Needed a cheap and fast alternative to paying for a CDN.

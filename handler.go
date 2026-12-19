@@ -33,6 +33,7 @@ type requestContext struct {
 	effectiveTransforms Transforms
 	format              bimg.ImageType
 	sources             []Source
+	cache               CacheMode
 }
 
 func New(c *Cache, resolve Resolver, maxAge time.Duration) *Handler {
@@ -61,6 +62,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	reqCtx, err := h.resolveRequest(r, route)
 	if err != nil {
 		http.Error(w, "Not Found", http.StatusNotFound)
+
+		return
+	}
+
+	if reqCtx.cache == CacheOff {
+		h.handleCacheMiss(w, r, reqCtx)
 
 		return
 	}
@@ -98,6 +105,7 @@ func (h *Handler) resolveRequest(r *http.Request, route Route) (requestContext, 
 		cacheKey:            r.Host + r.URL.Path,
 		effectiveTransforms: effectiveTransforms,
 		sources:             route.Sources,
+		cache:               route.Cache,
 	}
 
 	if len(effectiveTransforms.ResizePresets) > 0 {
@@ -224,7 +232,7 @@ func (h *Handler) serveOrigin(
 		w.Header().Set("X-Cache", "MISS")
 		h.setCommonHeaders(w, reqCtx, obj.ContentType, obj.ETag)
 
-		if h.cache.Cacheable(obj.Size) {
+		if reqCtx.cache == CacheDisk && h.cache.Cacheable(obj.Size) {
 			h.streamAndCache(w, r, reqCtx.cacheKey, obj)
 
 			return
@@ -246,7 +254,10 @@ func (h *Handler) serveOrigin(
 
 	dataBytes, contentType, size := h.processContent(reqCtx, dataBytes, obj.ContentType)
 
-	h.asyncCache(reqCtx.cacheKey, dataBytes, contentType)
+	if reqCtx.cache == CacheDisk {
+		h.asyncCache(reqCtx.cacheKey, dataBytes, contentType)
+	}
+
 	h.serveResponse(w, r, reqCtx, dataBytes, size, contentType)
 }
 

@@ -71,3 +71,29 @@ func TestCustomResolver(t *testing.T) {
 		}
 	}
 }
+
+func TestCacheOff(t *testing.T) {
+	dir := t.TempDir()
+	c, err := bobr.OpenCache(
+		bobr.CacheConfig{Dir: dir + "/blob", DbDir: dir + "/db", MaxSize: "10MB"},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+
+	src := files{"/app.js": "one"}
+	h := bobr.New(c, func(r *http.Request) (bobr.Route, bool) {
+		return bobr.Route{Sources: []bobr.Source{src}, Path: r.URL.Path, Cache: bobr.CacheOff}, true
+	}, time.Hour)
+
+	for _, want := range []string{"one", "two"} {
+		src["/app.js"] = want
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://acme.test/app.js", nil))
+		time.Sleep(50 * time.Millisecond)
+		if w.Body.String() != want || w.Header().Get("X-Cache") != "MISS" {
+			t.Errorf("%q %q", w.Body.String(), w.Header().Get("X-Cache"))
+		}
+	}
+}
